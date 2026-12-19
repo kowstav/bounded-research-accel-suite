@@ -1,0 +1,27 @@
+version: "1.0"
+commercial_cli_adapters:
+  codex:
+    package: "@openai/codex@0.42.0"
+    default_model: "gpt-5-codex"
+    invocation: "codex exec --json --sandbox workspace-write"
+    notes: "Wrapper and JSONL token/cost parser pinned and unit-tested; not invoked against paid proprietary endpoints."
+  claude_code:
+    package: "@anthropic-ai/claude-code@1.0.88"
+    default_model: "claude-sonnet-4-20250514"
+    invocation: "claude -p --output-format stream-json --verbose"
+    notes: "Wrapper and stream-json token/cost parser pinned and unit-tested; not invoked against paid proprietary endpoints."
+
+open_weight_runtime:
+  backend: "ollama"
+  endpoint: "http://127.0.0.1:11434"
+  model: "qwen2.5-coder:14b"
+  quantization: "Q4_K_M"
+  gpu_target: "NVIDIA Tesla T4 (15,360 MiB VRAM)"
+  env:
+    OLLAMA_FLASH_ATTENTION: "1"
+    OLLAMA_KV_CACHE_TYPE: "q8_0"
+    OLLAMA_CONTEXT_LENGTH: "6144"
+  amortized_pricing_usd_per_1k_tokens:
+    input: 0.00025
+    output: 0.00075
+    human_engineer_usd_per_min: 1.50

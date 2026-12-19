@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+target/
+tasks/rust_binpack_2d/target/
+tasks/rust_binpack_2d/candidate/target/
+*.o
+*.out
+bench_spmv
+.venv/
+*.egg-info/
+tmp/
+*.hmac_key

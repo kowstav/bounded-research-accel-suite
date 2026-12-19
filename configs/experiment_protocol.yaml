@@ -1,0 +1,61 @@
+version: "1.0"
+suite_name: "bounded-research-accel-suite"
+require_human_approval: true
+allow_autonomous_self_modification: false
+immutable_evaluator_manifest: "evaluator/integrity_manifest.sha256"
+
+budgets:
+  max_rounds: 4
+  seeds: [11, 23, 37]
+  compile_timeout_s: 90
+  eval_timeout_s: 30
+  memory_limit_mb: 1024
+  threads: 1
+  min_public_improvement_pct: 0.5
+  max_heldout_regression_pct: 0.0
+  llm_temperature: 0.2
+  llm_max_tokens: 2048
+
+tasks:
+  - id: "cpp_spmv_csr"
+    language: "cpp20"
+    candidate_file: "tasks/cpp_spmv_csr/candidate/spmv_kernel.hpp"
+    evaluator_dir: "tasks/cpp_spmv_csr/evaluator"
+    human_patch_dir: "tasks/cpp_spmv_csr/human_patches"
+    metric_key: "mean_gflops"
+    direction: "maximize"
+    description: "Single-threaded FP64 CSR Sparse Matrix-Vector Multiplication with Kahan oracle verification (max_abs_err <= 1e-10)."
+
+  - id: "rust_binpack_2d"
+    language: "rust"
+    candidate_file: "tasks/rust_binpack_2d/candidate/src/lib.rs"
+    evaluator_dir: "tasks/rust_binpack_2d/evaluator"
+    human_patch_dir: "tasks/rust_binpack_2d/human_patches"
+    metric_key: "mean_efficiency"
+    direction: "maximize"
+    description: "Constrained 2D strip packing with 90-degree rotation, zero overlap, and 250ms per-instance budget."
+
+  - id: "py_graph_coloring_sat"
+    language: "python"
+    candidate_file: "tasks/py_graph_coloring_sat/candidate/solver.py"
+    evaluator_dir: "tasks/py_graph_coloring_sat/evaluator"
+    human_patch_dir: "tasks/py_graph_coloring_sat/human_patches"
+    metric_key: "mean_retention"
+    direction: "maximize"
+    description: "Weighted graph coloring / register allocation maximizing non-spilled node weight within 500ms per-instance budget."
+
+arms:
+  - id: "human_only"
+    description: "Curated deterministic human-engineered optimization progression (R1->R3)."
+  - id: "ai_assisted"
+    description: "Human algorithmic strategy guidance + LLM code synthesis across bounded rounds."
+  - id: "bounded_agent_codex"
+    description: "Codex-style terse iterative candidate-proposer loop (feedback from public evaluator only)."
+  - id: "bounded_agent_claude"
+    description: "Claude-Code-style diagnose-plan-implement loop (feedback from public evaluator only)."
+
+ablations:
+  - id: "single_shot_r1"
+    description: "Stops after round 1 vs multi-round compounding budget (max_rounds=4)."
+  - id: "no_heldout_gate_ablation"
+    description: "Simulation logging candidates that would have passed public-only gating despite held-out regression."
