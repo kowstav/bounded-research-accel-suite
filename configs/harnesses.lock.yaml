@@ -1,4 +1,4 @@
-version: "1.0"
+version: "2.0"
 commercial_cli_adapters:
   codex:
     package: "@openai/codex@0.42.0"
@@ -14,13 +14,15 @@ commercial_cli_adapters:
 open_weight_runtime:
   backend: "ollama"
   endpoint: "http://127.0.0.1:11434"
-  model: "qwen2.5-coder:14b"
+  model: "qwen2.5-coder:7b"
+  prior_v1_3task_model: "qwen2.5-coder:14b"
   quantization: "Q4_K_M"
   gpu_target: "NVIDIA Tesla T4 (15,360 MiB VRAM)"
   env:
     OLLAMA_FLASH_ATTENTION: "1"
     OLLAMA_KV_CACHE_TYPE: "q8_0"
     OLLAMA_CONTEXT_LENGTH: "6144"
+    OLLAMA_NUM_PARALLEL: "2"
   amortized_pricing_usd_per_1k_tokens:
     input: 0.00025
     output: 0.00075
