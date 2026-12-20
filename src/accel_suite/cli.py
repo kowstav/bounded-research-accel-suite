@@ -39,6 +39,8 @@ def main() -> None:
     p_exp.add_argument("--endpoint", type=str, default="http://127.0.0.1:11434")
     p_exp.add_argument("--seeds", type=str, default="11,23,37")
     p_exp.add_argument("--rounds", type=int, default=4)
+    p_exp.add_argument("--workers", type=int, default=1)
+    p_exp.add_argument("--resume", action="store_true")
 
     p_ana = sub.add_parser("analyze", help="Analyze proposals JSONL into summary JSON")
     p_ana.add_argument("--proposals", type=Path, required=True)
@@ -83,6 +85,8 @@ def main() -> None:
             endpoint=args.endpoint,
             seeds=seeds,
             max_rounds=args.rounds,
+            workers=args.workers,
+            resume=args.resume,
         )
         print(json.dumps({
             "total_proposals": summary["total_proposals"],

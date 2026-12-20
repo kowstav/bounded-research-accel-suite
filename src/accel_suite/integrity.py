@@ -7,13 +7,25 @@ from pathlib import Path
 from typing import Iterable
 
 
-DEFAULT_MANIFEST_FILES = [
-    "configs/experiment_protocol.yaml",
-    "tasks/cpp_spmv_csr/evaluator/bench_spmv.cpp",
-    "tasks/rust_binpack_2d/evaluator/Cargo.toml",
-    "tasks/rust_binpack_2d/evaluator/src/main.rs",
-    "tasks/py_graph_coloring_sat/evaluator/bench_coloring.py",
-]
+def discover_manifest_files(repo_root: Path) -> list[str]:
+    """Deterministically discovers protocol YAML and all immutable task evaluator files."""
+    files: set[str] = set()
+    proto = repo_root / "configs" / "experiment_protocol.yaml"
+    if proto.exists():
+        files.add("configs/experiment_protocol.yaml")
+    tasks_dir = repo_root / "tasks"
+    if tasks_dir.exists():
+        for eval_dir in sorted(tasks_dir.glob("*/evaluator")):
+            for p in sorted(eval_dir.rglob("*")):
+                if not p.is_file():
+                    continue
+                rel = p.relative_to(repo_root).as_posix()
+                parts = rel.split("/")
+                if "target" in parts or "__pycache__" in parts or p.name == "Cargo.lock":
+                    continue
+                if p.suffix in {".cpp", ".hpp", ".rs", ".toml", ".py", ".yaml", ".yml"}:
+                    files.add(rel)
+    return sorted(files)
 
 
 def canonical_sha256_bytes(data: bytes) -> str:
@@ -28,11 +40,12 @@ def canonical_sha256_file(path: Path) -> str:
 
 def generate_manifest(
     repo_root: Path,
-    rel_paths: Iterable[str] = DEFAULT_MANIFEST_FILES,
+    rel_paths: Iterable[str] | None = None,
     manifest_rel: str = "evaluator/integrity_manifest.sha256",
 ) -> Path:
+    targets = sorted(rel_paths) if rel_paths is not None else discover_manifest_files(repo_root)
     lines = []
-    for rel in sorted(rel_paths):
+    for rel in targets:
         digest = canonical_sha256_file(repo_root / rel)
         lines.append(f"{digest}  {rel}")
     out_path = repo_root / manifest_rel
@@ -64,7 +77,9 @@ def verify_manifest(
             continue
         actual = canonical_sha256_file(target)
         if actual != expected:
-            errors.append(f"IMMUTABLE_EVALUATOR_VIOLATION: {rel} expected={expected[:12]} actual={actual[:12]}")
+            errors.append(
+                f"IMMUTABLE_EVALUATOR_VIOLATION: {rel} expected={expected[:12]} actual={actual[:12]}"
+            )
     return (len(errors) == 0), errors
 
 

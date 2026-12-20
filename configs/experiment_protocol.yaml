@@ -1,4 +1,4 @@
-version: "1.0"
+version: "2.0"
 suite_name: "bounded-research-accel-suite"
 require_human_approval: true
 allow_autonomous_self_modification: false
@@ -14,35 +14,131 @@ budgets:
   min_public_improvement_pct: 0.5
   max_heldout_regression_pct: 0.0
   llm_temperature: 0.2
-  llm_max_tokens: 2048
+  llm_max_tokens: 1536
 
 tasks:
+  # --- C++20 Tasks (4) ---
   - id: "cpp_spmv_csr"
     language: "cpp20"
     candidate_file: "tasks/cpp_spmv_csr/candidate/spmv_kernel.hpp"
     evaluator_dir: "tasks/cpp_spmv_csr/evaluator"
+    evaluator_entry: "bench_spmv.cpp"
     human_patch_dir: "tasks/cpp_spmv_csr/human_patches"
     metric_key: "mean_gflops"
     direction: "maximize"
     description: "Single-threaded FP64 CSR Sparse Matrix-Vector Multiplication with Kahan oracle verification (max_abs_err <= 1e-10)."
 
+  - id: "cpp_matmul_tiled"
+    language: "cpp20"
+    candidate_file: "tasks/cpp_matmul_tiled/candidate/matmul_kernel.hpp"
+    evaluator_dir: "tasks/cpp_matmul_tiled/evaluator"
+    evaluator_entry: "bench_matmul.cpp"
+    human_patch_dir: "tasks/cpp_matmul_tiled/human_patches"
+    metric_key: "mean_gflops"
+    direction: "maximize"
+    description: "Row-major dense FP64 matrix multiplication (C = A * B) optimizing cache locality and loop tiling (max_abs_err <= 1e-9)."
+
+  - id: "cpp_knn_spatial"
+    language: "cpp20"
+    candidate_file: "tasks/cpp_knn_spatial/candidate/knn_kernel.hpp"
+    evaluator_dir: "tasks/cpp_knn_spatial/evaluator"
+    evaluator_entry: "bench_knn.cpp"
+    human_patch_dir: "tasks/cpp_knn_spatial/human_patches"
+    metric_key: "mean_kqps"
+    direction: "maximize"
+    description: "Exact 2D nearest-neighbor query search over synthetic point clouds (kilo-queries/sec)."
+
+  - id: "cpp_sparse_dot_merge"
+    language: "cpp20"
+    candidate_file: "tasks/cpp_sparse_dot_merge/candidate/sparse_dot_kernel.hpp"
+    evaluator_dir: "tasks/cpp_sparse_dot_merge/evaluator"
+    evaluator_entry: "bench_sparse_dot.cpp"
+    human_patch_dir: "tasks/cpp_sparse_dot_merge/human_patches"
+    metric_key: "mean_mops"
+    direction: "maximize"
+    description: "Batched sorted sparse-vector inner products including asymmetric length skew (M nnz/s, max_abs_err <= 1e-10)."
+
+  # --- Rust Tasks (4) ---
   - id: "rust_binpack_2d"
     language: "rust"
     candidate_file: "tasks/rust_binpack_2d/candidate/src/lib.rs"
     evaluator_dir: "tasks/rust_binpack_2d/evaluator"
+    rust_bin_name: "binpack-evaluator"
     human_patch_dir: "tasks/rust_binpack_2d/human_patches"
     metric_key: "mean_efficiency"
     direction: "maximize"
     description: "Constrained 2D strip packing with 90-degree rotation, zero overlap, and 250ms per-instance budget."
 
+  - id: "rust_tsp_2opt"
+    language: "rust"
+    candidate_file: "tasks/rust_tsp_2opt/candidate/src/lib.rs"
+    evaluator_dir: "tasks/rust_tsp_2opt/evaluator"
+    rust_bin_name: "tsp-evaluator"
+    human_patch_dir: "tasks/rust_tsp_2opt/human_patches"
+    metric_key: "mean_quality"
+    direction: "maximize"
+    description: "Euclidean TSP maximizing MST-lower-bound / tour-length ratio within 250ms per-instance budget."
+
+  - id: "rust_knapsack_mckp"
+    language: "rust"
+    candidate_file: "tasks/rust_knapsack_mckp/candidate/src/lib.rs"
+    evaluator_dir: "tasks/rust_knapsack_mckp/evaluator"
+    rust_bin_name: "knapsack-evaluator"
+    human_patch_dir: "tasks/rust_knapsack_mckp/human_patches"
+    metric_key: "mean_value_norm"
+    direction: "maximize"
+    description: "Two-dimensional (weight, volume) 0/1 knapsack maximizing value / Lagrangian LP upper bound within 200ms."
+
+  - id: "rust_job_sched_tardiness"
+    language: "rust"
+    candidate_file: "tasks/rust_job_sched_tardiness/candidate/src/lib.rs"
+    evaluator_dir: "tasks/rust_job_sched_tardiness/evaluator"
+    rust_bin_name: "sched-evaluator"
+    human_patch_dir: "tasks/rust_job_sched_tardiness/human_patches"
+    metric_key: "mean_score"
+    direction: "maximize"
+    description: "Single-machine total weighted tardiness scheduling maximizing normalized inverse tardiness within 200ms."
+
+  # --- Python Tasks (4) ---
   - id: "py_graph_coloring_sat"
     language: "python"
     candidate_file: "tasks/py_graph_coloring_sat/candidate/solver.py"
     evaluator_dir: "tasks/py_graph_coloring_sat/evaluator"
+    evaluator_entry: "bench_coloring.py"
     human_patch_dir: "tasks/py_graph_coloring_sat/human_patches"
     metric_key: "mean_retention"
     direction: "maximize"
     description: "Weighted graph coloring / register allocation maximizing non-spilled node weight within 500ms per-instance budget."
+
+  - id: "py_maxcut_local"
+    language: "python"
+    candidate_file: "tasks/py_maxcut_local/candidate/solver.py"
+    evaluator_dir: "tasks/py_maxcut_local/evaluator"
+    evaluator_entry: "bench_maxcut.py"
+    human_patch_dir: "tasks/py_maxcut_local/human_patches"
+    metric_key: "mean_cut_ratio"
+    direction: "maximize"
+    description: "Weighted Max-Cut graph partitioning maximizing cut_weight / total_edge_weight within 400ms per-instance budget."
+
+  - id: "py_set_cover_weighted"
+    language: "python"
+    candidate_file: "tasks/py_set_cover_weighted/candidate/solver.py"
+    evaluator_dir: "tasks/py_set_cover_weighted/evaluator"
+    evaluator_entry: "bench_set_cover.py"
+    human_patch_dir: "tasks/py_set_cover_weighted/human_patches"
+    metric_key: "mean_efficiency"
+    direction: "maximize"
+    description: "Weighted Set Cover maximizing ref_cost / chosen_cost with exact full coverage within 400ms per-instance budget."
+
+  - id: "py_facility_location"
+    language: "python"
+    candidate_file: "tasks/py_facility_location/candidate/solver.py"
+    evaluator_dir: "tasks/py_facility_location/evaluator"
+    evaluator_entry: "bench_facility.py"
+    human_patch_dir: "tasks/py_facility_location/human_patches"
+    metric_key: "mean_efficiency"
+    direction: "maximize"
+    description: "Capacitated facility location maximizing ref_cost / (open + assign cost) within 400ms per-instance budget."
 
 arms:
   - id: "human_only"

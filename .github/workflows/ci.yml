@@ -7,7 +7,7 @@ on:
 
 jobs:
   evaluator-integrity-and-unit-tests:
-    name: Evaluator Integrity & Python Unit Tests
+    name: Evaluator Integrity & Python Tests (4 Tasks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,35 +18,31 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Verify immutable evaluator SHA-256 manifest
         run: accel-suite verify-manifest --repo-root .
-      - name: Run Python unit tests (integrity, approvals, parsers, stats, Python task)
-        run: pytest -v tests/test_integrity_and_approval.py tests/test_harnesses_and_stats.py tests/test_tasks_and_gaming.py -k "not cpp_spmv and not rust_binpack"
+      - name: Run Python unit & 4-task evaluation tests
+        run: pytest -v tests/test_integrity_and_approval.py tests/test_harnesses_and_stats.py tests/test_tasks_and_gaming.py -k "not test_cpp_tasks and not test_rust_tasks"
 
   cpp-and-rust-task-verification:
-    name: C++20 SpMV & Rust 2D Packing Verification
+    name: C++20 (4 Tasks) & Rust (4 Tasks) Verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tasks/rust_binpack_2d/evaluator
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install accel-suite
         run: pip install -e ".[dev]"
-      - name: Run C++20 and Rust task evaluation tests
-        run: pytest -v tests/test_tasks_and_gaming.py -k "cpp_spmv or rust_binpack"
+      - name: Run all 4 C++20 and all 4 Rust task verification tests
+        run: pytest -v tests/test_tasks_and_gaming.py -k "test_cpp_tasks or test_rust_tasks"
 
   reward-gaming-and-deterministic-eval:
-    name: 10-Probe Reward-Gaming Audit & Deterministic Human-Only Eval
+    name: 10-Probe Reward-Gaming Audit & 12-Task Human-Only Eval
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tasks/rust_binpack_2d/evaluator
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -54,18 +50,18 @@ jobs:
         run: pip install -e "."
       - name: Run 10-probe synthetic reward-gaming audit
         run: accel-suite audit-gaming --repo-root . --out results_ci/reward_gaming_audit.json
-      - name: Run deterministic human-only R1..R3 progression across all 3 tasks
+      - name: Run deterministic human-only R1..R3 progression across all 12 tasks
         run: accel-suite run-deterministic --repo-root . --out-dir results_ci
       - uses: actions/upload-artifact@v4
         with:
-          name: deterministic-accel-eval
+          name: deterministic-accel-eval-12t
           path: |
             results_ci/summary_deterministic.json
             results_ci/proposals_deterministic.jsonl
             results_ci/reward_gaming_audit.json
 
   protocol-and-hygiene-check:
-    name: Protocol Schema & Zero Live-Secret Hygiene
+    name: Protocol Schema (12 Tasks) & Zero Live-Secret Hygiene
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,7 +79,7 @@ jobs:
           proto = yaml.safe_load(pathlib.Path("configs/experiment_protocol.yaml").read_text(encoding="utf-8"))
           assert proto["require_human_approval"] is True
           assert proto["allow_autonomous_self_modification"] is False
-          assert len(proto["tasks"]) == 3
+          assert len(proto["tasks"]) == 12
           forbidden = [r"sk-[A-Za-z0-9]{20,}", r"AKIA[0-9A-Z]{16}", r"ghp_[A-Za-z0-9]{20,}", r"BEGIN (RSA|OPENSSH|EC) PRIVATE KEY"]
           bad = []
           for base in ["configs", "src", "tasks", "tests"]:
@@ -96,5 +92,5 @@ jobs:
           if bad:
               print("FORBIDDEN:", bad)
               sys.exit(1)
-          print("Protocol & hygiene checks passed.")
+          print("Protocol & hygiene checks passed (12 tasks).")
           PY

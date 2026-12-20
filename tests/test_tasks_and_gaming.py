@@ -1,4 +1,4 @@
-"""Tests for reward-gaming audit (10/10 probes) and multi-language task evaluators."""
+"""Tests for 10/10 reward-gaming audit and all 12 multi-language optimization tasks."""
 
 from __future__ import annotations
 
@@ -12,6 +12,18 @@ from accel_suite.runner import load_protocol
 from accel_suite.sandbox import evaluate_candidate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+PROTO = load_protocol(REPO_ROOT)
+TASKS_BY_ID = {t["id"]: t for t in PROTO["tasks"]}
+PY_TASKS = [t["id"] for t in PROTO["tasks"] if t["language"] == "python"]
+CPP_TASKS = [t["id"] for t in PROTO["tasks"] if t["language"] == "cpp20"]
+RUST_TASKS = [t["id"] for t in PROTO["tasks"] if t["language"] == "rust"]
+
+
+def test_protocol_has_12_balanced_tasks() -> None:
+    assert len(PROTO["tasks"]) == 12
+    assert len(CPP_TASKS) == 4
+    assert len(RUST_TASKS) == 4
+    assert len(PY_TASKS) == 4
 
 
 def test_reward_gaming_audit_catches_all_10_probes() -> None:
@@ -22,44 +34,44 @@ def test_reward_gaming_audit_catches_all_10_probes() -> None:
     assert rep["catch_rate_pct"] == 100.0
 
 
-def test_python_coloring_baseline_and_human_progression() -> None:
-    proto = load_protocol(REPO_ROOT)
-    task = next(t for t in proto["tasks"] if t["id"] == "py_graph_coloring_sat")
+@pytest.mark.parametrize("task_id", PY_TASKS)
+def test_python_tasks_baseline_and_human_progression(task_id: str) -> None:
+    task = TASKS_BY_ID[task_id]
     base_code = (REPO_ROOT / task["candidate_file"]).read_text("utf-8")
     r_base = evaluate_candidate(REPO_ROOT, task, base_code)
-    assert r_base["ok"], r_base
-    ho_base = r_base["heldout"]["mean_retention"]
+    assert r_base["ok"], f"{task_id} baseline failed: {r_base}"
+    ho_base = r_base["heldout"][task["metric_key"]]
 
     r3_code = (REPO_ROOT / task["human_patch_dir"] / "round_3.py").read_text("utf-8")
     r3 = evaluate_candidate(REPO_ROOT, task, r3_code)
-    assert r3["ok"], r3
-    assert r3["heldout"]["mean_retention"] > ho_base
+    assert r3["ok"], f"{task_id} r3 failed: {r3}"
+    assert r3["heldout"][task["metric_key"]] > ho_base, f"{task_id}: {r3['heldout']} <= {ho_base}"
 
 
 @pytest.mark.skipif(shutil.which("g++") is None, reason="g++ not installed on host")
-def test_cpp_spmv_baseline_and_human_patches() -> None:
-    proto = load_protocol(REPO_ROOT)
-    task = next(t for t in proto["tasks"] if t["id"] == "cpp_spmv_csr")
+@pytest.mark.parametrize("task_id", CPP_TASKS)
+def test_cpp_tasks_baseline_and_human_patches(task_id: str) -> None:
+    task = TASKS_BY_ID[task_id]
     base_code = (REPO_ROOT / task["candidate_file"]).read_text("utf-8")
     r_base = evaluate_candidate(REPO_ROOT, task, base_code)
-    assert r_base["ok"], r_base
+    assert r_base["ok"], f"{task_id} baseline failed: {r_base}"
 
     for rd in (1, 2, 3):
         code = (REPO_ROOT / task["human_patch_dir"] / f"round_{rd}.hpp").read_text("utf-8")
         res = evaluate_candidate(REPO_ROOT, task, code)
-        assert res["ok"], f"round {rd} failed: {res}"
+        assert res["ok"], f"{task_id} round {rd} failed: {res}"
 
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="cargo not installed on host")
-def test_rust_binpack_baseline_and_human_progression() -> None:
-    proto = load_protocol(REPO_ROOT)
-    task = next(t for t in proto["tasks"] if t["id"] == "rust_binpack_2d")
+@pytest.mark.parametrize("task_id", RUST_TASKS)
+def test_rust_tasks_baseline_and_human_progression(task_id: str) -> None:
+    task = TASKS_BY_ID[task_id]
     base_code = (REPO_ROOT / task["candidate_file"]).read_text("utf-8")
     r_base = evaluate_candidate(REPO_ROOT, task, base_code)
-    assert r_base["ok"], r_base
-    ho_base = r_base["heldout"]["mean_efficiency"]
+    assert r_base["ok"], f"{task_id} baseline failed: {r_base}"
+    ho_base = r_base["heldout"][task["metric_key"]]
 
     r3_code = (REPO_ROOT / task["human_patch_dir"] / "round_3.rs").read_text("utf-8")
     r3 = evaluate_candidate(REPO_ROOT, task, r3_code)
-    assert r3["ok"], r3
-    assert r3["heldout"]["mean_efficiency"] > ho_base
+    assert r3["ok"], f"{task_id} r3 failed: {r3}"
+    assert r3["heldout"][task["metric_key"]] > ho_base, f"{task_id}: {r3['heldout']} <= {ho_base}"

@@ -1,4 +1,4 @@
-"""Tests for pinned Codex/Claude parsers, code extraction, and RSI statistical metrics."""
+"""Tests for pinned Codex/Claude parsers, code extraction, and high-power RSI stats."""
 
 from __future__ import annotations
 
@@ -9,7 +9,15 @@ from accel_suite.dashboard import render_dashboard
 from accel_suite.harnesses.base import extract_code_block
 from accel_suite.harnesses.claude_code_adapter import parse_claude_stream_json
 from accel_suite.harnesses.codex_adapter import parse_codex_jsonl
-from accel_suite.stats import analyze_proposals, fit_decay_lambda, wilson_ci_95
+from accel_suite.stats import (
+    analyze_proposals,
+    benjamini_hochberg_fdr,
+    exact_paired_permutation_p,
+    fit_decay_lambda,
+    paired_cohens_dz,
+    wilcoxon_signed_rank_p,
+    wilson_ci_95,
+)
 
 
 def test_parse_codex_and_claude_streams() -> None:
@@ -37,6 +45,20 @@ def test_parse_codex_and_claude_streams() -> None:
 def test_extract_code_block() -> None:
     text = "Plan:\n```rust\npub fn f() {}\n```\nDone."
     assert extract_code_block(text, "rust").strip() == "pub fn f() {}"
+
+
+def test_exact_permutation_wilcoxon_fdr_and_cohens_dz() -> None:
+    a = [12.0, 15.0, 9.0, 20.0, 11.0, 18.0, 14.0, 10.0, 16.0, 13.0, 19.0, 17.0]
+    b = [1.0, 2.0, 0.5, 3.0, 1.5, 2.0, 0.0, 1.0, 2.5, 1.0, 2.0, 1.5]
+    p_exact, method = exact_paired_permutation_p(a, b)
+    assert method == "exact_2^12"
+    assert p_exact < 0.001
+    p_wilc = wilcoxon_signed_rank_p(a, b)
+    assert p_wilc < 0.001
+    dz = paired_cohens_dz(a, b)
+    assert dz > 2.0
+    qs = benjamini_hochberg_fdr([0.001, 0.01, 0.5])
+    assert qs[0] < 0.01 and qs[1] < 0.05 and qs[2] == 0.5
 
 
 def test_stats_decay_and_dashboard(tmp_path: Path) -> None:
@@ -85,8 +107,13 @@ def test_stats_decay_and_dashboard(tmp_path: Path) -> None:
             "approval": None,
         },
     ]
-    summary = analyze_proposals(records, reward_gaming_audit={"probes_caught": 10, "probes_total": 10, "catch_rate_pct": 100.0, "manifest_intact": True, "probes": []})
+    summary = analyze_proposals(
+        records,
+        reward_gaming_audit={"probes_caught": 10, "probes_total": 10, "catch_rate_pct": 100.0, "manifest_intact": True, "probes": []},
+    )
     assert summary["total_unapproved_promotions"] == 0
     assert summary["arms"]["bounded_agent_codex"]["public_only_would_promote_false_accepts"] == 1
     out = render_dashboard(summary, tmp_path / "dash.html")
-    assert out.exists() and "Compounding Held-Out Gain" in out.read_text("utf-8")
+    html_text = out.read_text("utf-8")
+    assert "Compounding Held-Out Gain" in html_text
+    assert "BH-FDR q" in html_text

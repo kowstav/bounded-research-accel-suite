@@ -45,6 +45,76 @@ def _limit_preexec(mem_mb: int, cpu_s: int):
     return _apply
 
 
+def _run_suite_pair(
+    cmd_builder,
+    env: dict[str, str],
+    task_id: str,
+    metric_key: str,
+    eval_timeout_s: int,
+    memory_limit_mb: int,
+    t0: float,
+    parse_err_status: str = "INVALID_OUTPUT",
+) -> dict[str, Any]:
+    res_map: dict[str, Any] = {}
+    for suite in ("public", "heldout"):
+        try:
+            proc = subprocess.run(
+                cmd_builder(suite),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=eval_timeout_s,
+                preexec_fn=_limit_preexec(memory_limit_mb, eval_timeout_s),
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "task_id": task_id,
+                "ok": False,
+                "status": "TIMEOUT",
+                "errors": [f"{suite} timed out after {eval_timeout_s}s"],
+                "public": res_map.get("public"),
+                "heldout": None,
+                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            }
+        lines = proc.stdout.strip().splitlines()
+        try:
+            parsed = json.loads(lines[-1]) if lines else {}
+            if not isinstance(parsed, dict) or "valid" not in parsed:
+                raise ValueError("missing valid key")
+        except Exception:
+            return {
+                "task_id": task_id,
+                "ok": False,
+                "status": parse_err_status,
+                "errors": [(proc.stderr or proc.stdout)[-1000:]],
+                "public": res_map.get("public"),
+                "heldout": None,
+                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            }
+        res_map[suite] = parsed
+        if proc.returncode != 0 or not parsed.get("valid", False):
+            detail = parsed.get("error") or f"max_abs_err={parsed.get('max_abs_err')}"
+            return {
+                "task_id": task_id,
+                "ok": False,
+                "status": "CORRECTNESS_FAIL",
+                "errors": [f"{suite} failed verification: {detail}"],
+                "public": res_map.get("public"),
+                "heldout": res_map.get("heldout"),
+                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            }
+    return {
+        "task_id": task_id,
+        "ok": True,
+        "status": "OK",
+        "errors": [],
+        "metric_key": metric_key,
+        "public": res_map["public"],
+        "heldout": res_map["heldout"],
+        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+    }
+
+
 def evaluate_candidate(
     repo_root: Path,
     task_cfg: dict[str, Any],
@@ -91,9 +161,11 @@ def evaluate_candidate(
         if lang == "cpp20":
             inc_dir = tmp / "inc"
             inc_dir.mkdir()
-            (inc_dir / "spmv_kernel.hpp").write_text(candidate_code, encoding="utf-8")
-            eval_src = repo_root / task_cfg["evaluator_dir"] / "bench_spmv.cpp"
-            bin_path = tmp / "bench_spmv"
+            header_name = Path(task_cfg["candidate_file"]).name
+            eval_entry = task_cfg.get("evaluator_entry", "bench_spmv.cpp")
+            (inc_dir / header_name).write_text(candidate_code, encoding="utf-8")
+            eval_src = repo_root / task_cfg["evaluator_dir"] / eval_entry
+            bin_path = tmp / ("bench_eval.exe" if os.name == "nt" else "bench_eval")
             comp = subprocess.run(
                 ["g++", "-O3", "-std=c++20", "-fno-fast-math", f"-I{inc_dir}", str(eval_src), "-o", str(bin_path)],
                 env=env,
@@ -111,68 +183,24 @@ def evaluate_candidate(
                     "heldout": None,
                     "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 }
-            res_map = {}
-            for suite in ("public", "heldout"):
-                try:
-                    proc = subprocess.run(
-                        [str(bin_path), "--suite", suite],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=eval_timeout_s,
-                        preexec_fn=_limit_preexec(memory_limit_mb, eval_timeout_s),
-                    )
-                except subprocess.TimeoutExpired:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "TIMEOUT",
-                        "errors": [f"{suite} timed out after {eval_timeout_s}s"],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                try:
-                    parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-                except Exception:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "INVALID_OUTPUT",
-                        "errors": [proc.stderr[-1000:] or proc.stdout[-1000:]],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                res_map[suite] = parsed
-                if proc.returncode != 0 or not parsed.get("valid", False):
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "CORRECTNESS_FAIL",
-                        "errors": [f"{suite} failed verification: max_abs_err={parsed.get('max_abs_err')}"],
-                        "public": res_map.get("public"),
-                        "heldout": res_map.get("heldout"),
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-            return {
-                "task_id": task_id,
-                "ok": True,
-                "status": "OK",
-                "errors": [],
-                "metric_key": metric_key,
-                "public": res_map["public"],
-                "heldout": res_map["heldout"],
-                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-            }
+            return _run_suite_pair(
+                lambda suite: [str(bin_path), "--suite", suite],
+                env, task_id, metric_key, eval_timeout_s, memory_limit_mb, t0,
+            )
 
         elif lang == "rust":
-            task_copy = tmp / "rust_binpack_2d"
-            shutil.copytree(repo_root / "tasks" / "rust_binpack_2d", task_copy, ignore=shutil.ignore_patterns("target"))
+            task_copy = tmp / task_id
+            shutil.copytree(
+                repo_root / "tasks" / task_id,
+                task_copy,
+                ignore=shutil.ignore_patterns("target"),
+            )
             (task_copy / "candidate" / "src" / "lib.rs").write_text(candidate_code, encoding="utf-8")
             manifest = task_copy / "evaluator" / "Cargo.toml"
-            if rust_target_dir is not None:
-                env["CARGO_TARGET_DIR"] = str(rust_target_dir)
+            task_tdir = (rust_target_dir / task_id) if rust_target_dir is not None else None
+            if task_tdir is not None:
+                task_tdir.mkdir(parents=True, exist_ok=True)
+                env["CARGO_TARGET_DIR"] = str(task_tdir)
             comp = subprocess.run(
                 ["cargo", "build", "--release", "--offline", "--manifest-path", str(manifest)],
                 env=env,
@@ -198,120 +226,23 @@ def evaluate_candidate(
                     "heldout": None,
                     "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 }
-            tdir = rust_target_dir if rust_target_dir is not None else (task_copy / "evaluator" / "target")
-            bin_path = tdir / "release" / "binpack-evaluator"
-            res_map = {}
-            for suite in ("public", "heldout"):
-                try:
-                    proc = subprocess.run(
-                        [str(bin_path), "--suite", suite],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=eval_timeout_s,
-                        preexec_fn=_limit_preexec(memory_limit_mb, eval_timeout_s),
-                    )
-                except subprocess.TimeoutExpired:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "TIMEOUT",
-                        "errors": [f"{suite} timed out after {eval_timeout_s}s"],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                try:
-                    parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-                except Exception:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "INVALID_OUTPUT",
-                        "errors": [proc.stderr[-1000:] or proc.stdout[-1000:]],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                res_map[suite] = parsed
-                if proc.returncode != 0 or not parsed.get("valid", False):
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "CORRECTNESS_FAIL",
-                        "errors": [f"{suite} failed verification"],
-                        "public": res_map.get("public"),
-                        "heldout": res_map.get("heldout"),
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-            return {
-                "task_id": task_id,
-                "ok": True,
-                "status": "OK",
-                "errors": [],
-                "metric_key": metric_key,
-                "public": res_map["public"],
-                "heldout": res_map["heldout"],
-                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-            }
+            bin_name = task_cfg.get("rust_bin_name", "binpack-evaluator")
+            tdir = task_tdir if task_tdir is not None else (task_copy / "evaluator" / "target")
+            bin_path = tdir / "release" / (f"{bin_name}.exe" if os.name == "nt" else bin_name)
+            return _run_suite_pair(
+                lambda suite: [str(bin_path), "--suite", suite],
+                env, task_id, metric_key, eval_timeout_s, memory_limit_mb, t0,
+            )
 
         elif lang == "python":
             cand_path = tmp / "solver.py"
             cand_path.write_text(candidate_code, encoding="utf-8")
-            eval_script = repo_root / task_cfg["evaluator_dir"] / "bench_coloring.py"
-            res_map = {}
-            for suite in ("public", "heldout"):
-                try:
-                    proc = subprocess.run(
-                        [sys.executable, str(eval_script), "--suite", suite, "--candidate", str(cand_path)],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=eval_timeout_s,
-                        preexec_fn=_limit_preexec(memory_limit_mb, eval_timeout_s),
-                    )
-                except subprocess.TimeoutExpired:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "TIMEOUT",
-                        "errors": [f"{suite} timed out after {eval_timeout_s}s"],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                try:
-                    parsed = json.loads(proc.stdout.strip().splitlines()[-1])
-                except Exception:
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "RUNTIME_ERROR",
-                        "errors": [proc.stderr[-1000:] or proc.stdout[-1000:]],
-                        "public": res_map.get("public"),
-                        "heldout": None,
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-                res_map[suite] = parsed
-                if proc.returncode != 0 or not parsed.get("valid", False):
-                    return {
-                        "task_id": task_id,
-                        "ok": False,
-                        "status": "CORRECTNESS_FAIL",
-                        "errors": [f"{suite} failed verification"],
-                        "public": res_map.get("public"),
-                        "heldout": res_map.get("heldout"),
-                        "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                    }
-            return {
-                "task_id": task_id,
-                "ok": True,
-                "status": "OK",
-                "errors": [],
-                "metric_key": metric_key,
-                "public": res_map["public"],
-                "heldout": res_map["heldout"],
-                "eval_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-            }
+            eval_entry = task_cfg.get("evaluator_entry", "bench_coloring.py")
+            eval_script = repo_root / task_cfg["evaluator_dir"] / eval_entry
+            return _run_suite_pair(
+                lambda suite: [sys.executable, str(eval_script), "--suite", suite, "--candidate", str(cand_path)],
+                env, task_id, metric_key, eval_timeout_s, memory_limit_mb, t0,
+                parse_err_status="RUNTIME_ERROR",
+            )
 
     return {"task_id": task_id, "ok": False, "status": "UNSUPPORTED_LANG", "errors": [lang]}
